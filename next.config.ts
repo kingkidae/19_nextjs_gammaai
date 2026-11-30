@@ -6,6 +6,9 @@ const nextConfig: NextConfig = {
     agentFeedback: true,
   },
   cacheComponents: true,
+  images: {
+    remotePatterns: [new URL("https://pixabay.com/get/**")],
+  },
   partialPrefetching: true,
   turbopack: {
     rules: {
