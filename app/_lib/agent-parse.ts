@@ -55,6 +55,66 @@ export function parseOutline(md: string): Outline {
   return out;
 }
 
+const LAYOUTS = ["cover", "bullets", "stats", "quote", "closing"] as const;
+type Layout = (typeof LAYOUTS)[number];
+export type GeneratedSlide = {
+  layout: Layout;
+  title: string;
+  subtitle?: string;
+  bullets?: string[];
+  stats?: { value: string; label: string }[];
+  image?: boolean;
+  imageQuery?: string;
+};
+
+const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? v.trim().slice(0, max) : undefined);
+
+// 모델 출력 한 개를 슬라이드로 정규화. 형식이 틀린 필드는 버리고, 제목이 없으면 null.
+export function toSlide(v: unknown): GeneratedSlide | null {
+  if (!v || typeof v !== "object") return null;
+  const o = v as Record<string, unknown>;
+  const title = str(o.title, 120);
+  if (!title) return null;
+  const layout: Layout = LAYOUTS.includes(o.layout as Layout) ? (o.layout as Layout) : "bullets";
+  const bullets = Array.isArray(o.bullets) ? o.bullets.map((b) => str(b, 160)).filter((b): b is string => !!b).slice(0, 5) : undefined;
+  const stats = Array.isArray(o.stats)
+    ? o.stats
+        .map((s) => (s && typeof s === "object" ? { value: str((s as Record<string, unknown>).value, 20), label: str((s as Record<string, unknown>).label, 60) } : null))
+        .filter((s): s is { value: string; label: string } => !!s?.value && !!s.label)
+        .slice(0, 3)
+    : undefined;
+  const imageQuery = layout === "stats" || layout === "closing" ? undefined : str(o.imageQuery, 60);
+
+  // 레이아웃에 필요한 데이터가 없으면 bullets로 대체
+  if (layout === "stats" && !stats?.length) return { layout: "bullets", title, bullets: bullets ?? [] };
+  return {
+    layout,
+    title,
+    subtitle: str(o.subtitle, 200),
+    ...(layout === "bullets" ? { bullets: bullets ?? [] } : {}),
+    ...(layout === "stats" ? { stats } : {}),
+    ...(imageQuery ? { image: true, imageQuery } : {}),
+  };
+}
+
+// JSON Lines 스트림에서 완성된 줄만 슬라이드로 변환. 코드펜스/배열 괄호/끝 쉼표도 허용.
+export function parseSlideLines(text: string, final = false): GeneratedSlide[] {
+  const lines = text.split("\n");
+  if (!final) lines.pop(); // 아직 받는 중인 마지막 줄 제외
+  const slides: GeneratedSlide[] = [];
+  for (const raw of lines) {
+    const line = raw.trim().replace(/^\[/, "").replace(/[\],]+$/, "").trim();
+    if (!line.startsWith("{")) continue;
+    try {
+      const s = toSlide(JSON.parse(line));
+      if (s) slides.push(s);
+    } catch {
+      // 불완전한 줄은 무시
+    }
+  }
+  return slides;
+}
+
 export function formatAnswers(set: QuestionSet, answers: (string | undefined)[]) {
   const lines = set.questions.map((q, i) => `${i + 1}. ${q.question} → ${answers[i] ?? "알아서 정해 주세요"}`);
   return `답변:\n${lines.join("\n")}`;

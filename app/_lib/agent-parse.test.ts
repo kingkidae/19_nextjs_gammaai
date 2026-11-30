@@ -1,7 +1,30 @@
 // 실행: node --test app/_lib/agent-parse.test.ts
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatAnswers, parseOutline, parseQuestions, parseSSEChunk } from "./agent-parse.ts";
+import { formatAnswers, parseOutline, parseQuestions, parseSlideLines, parseSSEChunk, toSlide } from "./agent-parse.ts";
+
+test("슬라이드 JSONL: 진행 중엔 마지막 줄 제외, 펜스/배열/쉼표 허용", () => {
+  const text = [
+    "```json",
+    "[",
+    '{"layout":"cover","title":"표지","subtitle":"부제","imageQuery":"perfume"},',
+    '{"layout":"stats","title":"숫자","stats":[{"value":"82%","label":"만족"}]},',
+    '{"layout":"bullets","title":"미완',
+  ].join("\n");
+  const partial = parseSlideLines(text);
+  assert.equal(partial.length, 2);
+  assert.deepEqual(partial[0], { layout: "cover", title: "표지", subtitle: "부제", image: true, imageQuery: "perfume" });
+  assert.deepEqual(partial[1].stats, [{ value: "82%", label: "만족" }]);
+  assert.equal(parseSlideLines(text + '"}', true).length, 3);
+});
+
+test("toSlide: 잘못된 레이아웃은 bullets, 데이터 없는 stats는 bullets, 제목 없으면 null", () => {
+  assert.equal(toSlide({ layout: "weird", title: "A", bullets: ["x", 3] })?.layout, "bullets");
+  assert.deepEqual(toSlide({ layout: "weird", title: "A", bullets: ["x", 3] })?.bullets, ["x"]);
+  assert.equal(toSlide({ layout: "stats", title: "B", stats: [] })?.layout, "bullets");
+  assert.equal(toSlide({ layout: "closing", title: "C", imageQuery: "x" })?.image, undefined);
+  assert.equal(toSlide({ layout: "cover" }), null);
+});
 
 test("SSE: 청크 경계에서 잘린 줄은 rest로 남기고 다음 청크와 합친다", () => {
   const line = (d: object) => `data: ${JSON.stringify({ choices: [{ delta: d }] })}\n`;

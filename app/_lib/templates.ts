@@ -7,6 +7,7 @@ export type Slide = {
   bullets?: string[];
   stats?: { value: string; label: string }[];
   image?: boolean; // true면 템플릿의 imageQuery로 받은 사진을 순서대로 사용
+  imageQuery?: string; // AI 생성 슬라이드: 슬라이드별 사진 검색어
 };
 
 export type Theme = { bg: string; fg: string; muted: string; accent: string; accentFg: string; serif?: boolean };

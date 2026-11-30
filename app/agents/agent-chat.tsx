@@ -1,12 +1,31 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import {
+  Composer,
+  gradientBtn,
+  OutlineCards,
+  Preparing,
+  pill,
+  QuestionForm,
+  StepLine,
+  TemplateChip,
+} from "@/app/_components/agent-ui";
 import { HeroArt } from "@/app/_components/hero-art";
 import { Icon, type IconName } from "@/app/_components/icons";
 import { assignImages, SlideView } from "@/app/_components/slide";
-import { formatAnswers, parseOutline, parseQuestions, parseSSEChunk, type QuestionSet } from "@/app/_lib/agent-parse";
-import type { Format, Template } from "@/app/_lib/templates";
+import { streamAgent } from "@/app/_lib/agent-client";
+import {
+  parseOutline,
+  parseQuestions,
+  type Outline,
+  type QuestionSet,
+} from "@/app/_lib/agent-parse";
+import { saveDoc } from "@/app/_lib/docs";
+import { templates, type Format, type Template } from "@/app/_lib/templates";
+import { useImages } from "@/app/_lib/use-images";
 
 type Mode = "questions" | "outline";
 type Msg = {
@@ -17,6 +36,7 @@ type Msg = {
   mode?: Mode;
   error?: string;
   withTemplate?: boolean;
+  answers?: { q: string; a: string }[];
 };
 
 const formats: { label: string; icon: IconName; value?: Format }[] = [
@@ -29,215 +49,40 @@ const formats: { label: string; icon: IconName; value?: Format }[] = [
   { label: "가져오기", icon: "import" },
 ];
 
-const pill =
-  "flex items-center gap-1.5 rounded-full border border-[#e3e6ee] bg-white px-3.5 text-[13px] font-semibold text-[#1d2547] hover:bg-[#f4f6fa]";
-
-function TemplateChip({ template, image, onRemove }: { template: Template; image?: string; onRemove?: () => void }) {
-  return (
-    <div className="group relative flex h-[50px] w-[215px] overflow-hidden rounded-lg border border-[#e3e6ee] bg-white">
-      <div className="w-[88px] shrink-0 self-center">
-        <SlideView slide={template.slides[0]} theme={template.theme} image={assignImages(template.slides, image ? [image] : [])[0]} sizes="90px" />
-      </div>
-      <div className="flex min-w-0 flex-col justify-center px-2.5">
-        <span className="truncate text-[12px] font-medium text-[#1d2547]">{template.name}</span>
-        <span className="flex items-center gap-1 text-[10.5px] text-[#8b5cf6]">
-          <Icon name="stack" size={11} />
-          템플릿
-        </span>
-      </div>
-      {onRemove && (
-        <button
-          type="button"
-          onClick={onRemove}
-          aria-label="템플릿 제거"
-          className="absolute right-1 top-1 grid size-5 place-items-center rounded-full bg-black/60 text-white opacity-0 transition group-hover:opacity-100"
-        >
-          <Icon name="close" size={11} />
-        </button>
-      )}
-    </div>
-  );
-}
-
-function Composer({
-  value,
-  onChange,
-  onSubmit,
-  disabled,
-  hero,
-  placeholder,
-  children,
+function UserBubble({
+  m,
+  template,
+  templateImage,
 }: {
-  value: string;
-  onChange: (v: string) => void;
-  onSubmit: () => void;
-  disabled?: boolean;
-  hero?: boolean;
-  placeholder?: string;
-  children?: React.ReactNode;
+  m: Msg;
+  template: Template | null;
+  templateImage?: string;
 }) {
-  const canSend = !disabled && value.trim().length > 0;
   return (
-    <form
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (canSend) onSubmit();
-      }}
-      className={`w-full rounded-[18px] border bg-white px-3 pb-3 pt-3 shadow-[0_2px_12px_rgba(40,60,140,0.06)] ${
-        children ? "border-[#c9b8f5]" : "border-[#dfe5f2]"
-      }`}
-    >
-      {children}
-      <textarea
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        onKeyDown={(e) => {
-          // 한글 조합 중 Enter는 무시, Shift+Enter는 줄바꿈
-          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-            e.preventDefault();
-            if (canSend) onSubmit();
-          }
-        }}
-        rows={hero ? 2 : 2}
-        placeholder={placeholder}
-        className={`w-full resize-none bg-transparent px-1 text-[13.5px] leading-[21px] text-[#1d2547] outline-none placeholder:text-[#9aa0b4] ${
-          children ? "mt-3" : ""
-        }`}
-      />
-      <div className="mt-1.5 flex items-center">
-        <button type="button" aria-label="첨부" className="grid size-[30px] place-items-center rounded-full border border-[#e3e6ee] text-[#1d2547]">
-          <Icon name="plus" size={16} />
-        </button>
-        <div className="ml-auto flex items-center gap-3">
-          {hero && (
-            <>
-              <Icon name="imageSmall" size={16} className="text-[#3b4260]" />
-              <span className="flex items-center gap-1 text-[12px] font-medium text-[#7c5cf0]">
-                <span className="text-[9px] tracking-[-2px]">⠴</span> 표준
-              </span>
-            </>
-          )}
-          <button type="button" aria-label="음성 입력" className="grid size-[30px] place-items-center rounded-full border border-[#e3e6ee] text-[#1d2547]">
-            <Icon name="mic" size={15} />
-          </button>
-          <button
-            type="submit"
-            aria-label="보내기"
-            disabled={!canSend}
-            className="grid size-[30px] place-items-center rounded-full bg-[#1d2547] text-white disabled:bg-[#e6e8ee] disabled:text-[#a0a6b8]"
-          >
-            <Icon name="arrowUp" size={16} />
-          </button>
-        </div>
-      </div>
-    </form>
-  );
-}
-
-function Preparing({ label, reasoning }: { label: string; reasoning?: string }) {
-  return (
-    <div>
-      <div className="flex items-center gap-2.5">
-        <svg viewBox="0 0 28 14" className="h-3.5 w-7 text-[#3b5bdb]" aria-hidden>
-          <path
-            d="M1 7c2-6 4-6 6 0s4 6 6 0 4-6 6 0 4 6 6 0"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2"
-            strokeLinecap="round"
-            className="animate-[wave_1.4s_linear_infinite] [stroke-dasharray:8_4]"
-          />
-        </svg>
-        <span className="animate-[shimmer_2s_linear_infinite] bg-[linear-gradient(90deg,#3b5bdb_0%,#9fb4ff_50%,#3b5bdb_100%)] bg-[length:200%_100%] bg-clip-text text-[12.5px] font-semibold text-transparent">
-          {label}
-        </span>
-      </div>
-      {reasoning && (
-        <details className="mt-2 text-[11.5px] text-[#8a91a8]">
-          <summary className="cursor-pointer select-none">생각 과정 보기</summary>
-          <p className="mt-1.5 max-h-40 overflow-y-auto whitespace-pre-wrap border-l-2 border-[#e3e6ee] pl-3 leading-[18px]">{reasoning}</p>
-        </details>
+    <div className="flex flex-col items-end gap-2">
+      {m.withTemplate && template && (
+        <TemplateChip small template={template} image={templateImage} />
       )}
-    </div>
-  );
-}
-
-function QuestionCard({ set, readOnly, onSubmit }: { set: QuestionSet; readOnly: boolean; onSubmit: (text: string) => void }) {
-  const [answers, setAnswers] = useState<(string | undefined)[]>([]);
-  const pick = (i: number, o: string) => setAnswers((a) => Object.assign([...a], { [i]: a[i] === o ? undefined : o }));
-
-  return (
-    <div className="flex flex-col gap-3">
-      {set.intro && <p className="text-[13px] leading-[21px] text-[#1d2547]">{set.intro}</p>}
-      {set.questions.map((q, i) => (
-        <div key={i} className="rounded-xl border border-[#e3e6ee] bg-white p-3.5">
-          <p className="text-[13px] font-semibold text-[#1d2547]">
-            <span className="mr-1.5 text-[#7c5cf0]">{i + 1}.</span>
-            {q.question}
-          </p>
-          <div className="mt-2.5 flex flex-wrap gap-1.5">
-            {q.options.map((o) => {
-              const on = answers[i] === o;
-              return (
-                <button
-                  key={o}
-                  type="button"
-                  disabled={readOnly}
-                  onClick={() => pick(i, o)}
-                  className={`rounded-full border px-3 py-1 text-[12px] transition ${
-                    on ? "border-[#7c5cf0] bg-[#f1ecff] font-semibold text-[#5b3fd6]" : "border-[#e3e6ee] text-[#3b4260] hover:bg-[#f4f6fa]"
-                  } disabled:cursor-default`}
-                >
-                  {o}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      ))}
-      {!readOnly && (
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={() => onSubmit(formatAnswers(set, []))} className={`${pill} h-8 text-[12.5px]`}>
-            건너뛰고 바로 만들기
-          </button>
-          <button
-            type="button"
-            disabled={answers.every((a) => !a)}
-            onClick={() => onSubmit(formatAnswers(set, answers))}
-            className="h-8 rounded-full bg-[linear-gradient(90deg,#0f1f6b_0%,#1d3fae_55%,#6aa0f0_100%)] px-4 text-[12.5px] font-semibold text-white hover:brightness-110 disabled:opacity-40"
-          >
-            답변 보내기
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-function OutlineView({ content }: { content: string }) {
-  const outline = parseOutline(content);
-  // 모델이 형식을 지키지 않으면 원문 그대로 표시
-  if (outline.cards.length === 0) return <p className="whitespace-pre-wrap text-[13px] leading-[21px] text-[#1d2547]">{content.trim()}</p>;
-  return (
-    <div>
-      {outline.title && <h2 className="mb-3 text-[16px] font-bold text-[#1d2547]">{outline.title}</h2>}
-      <ol className="flex flex-col gap-2">
-        {outline.cards.map((c, i) => (
-          <li key={i} className="flex gap-3 rounded-xl border border-[#e3e6ee] bg-white p-3.5">
-            <span className="grid size-6 shrink-0 place-items-center rounded-md bg-[#eef1fb] text-[11px] font-bold text-[#3b5bdb]">{i + 1}</span>
-            <div className="min-w-0">
-              <p className="text-[13px] font-semibold text-[#1d2547]">{c.title}</p>
-              {c.points.length > 0 && (
-                <ul className="mt-1 list-disc pl-4 text-[12.5px] leading-[20px] text-[#4b5270]">
-                  {c.points.map((p, j) => (
-                    <li key={j}>{p}</li>
-                  ))}
-                </ul>
-              )}
+      {m.answers ? (
+        <div className="w-full rounded-xl border border-[#d9e3f5] bg-[#eef3fb] px-3.5 py-3 text-[11.5px] leading-[18px] text-[#1d2547]">
+          {m.answers.map((x, i) => (
+            <div key={i} className={i ? "mt-2" : ""}>
+              <p className="font-semibold">{x.q}</p>
+              <p
+                className={
+                  x.a === "Gamma에서 선택" ? "italic text-[#5b6280]" : ""
+                }
+              >
+                {x.a}
+              </p>
             </div>
-          </li>
-        ))}
-      </ol>
+          ))}
+        </div>
+      ) : (
+        <p className="max-w-[90%] whitespace-pre-wrap rounded-xl border border-[#d9e3f5] bg-[#eef3fb] px-3 py-2 text-[12px] leading-[19px] text-[#1d2547]">
+          {m.content}
+        </p>
+      )}
     </div>
   );
 }
@@ -251,104 +96,169 @@ export function AgentChat({
   template: Template | null;
   templateImage?: string;
 }) {
+  const router = useRouter();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [format, setFormat] = useState<Format | null>(null);
   const [template, setTemplate] = useState(initialTemplate);
+  // 계획 검토에서 고르는 디자인 템플릿 (기본: 첨부한 템플릿 → 없으면 첫 번째)
+  const [designSlug, setDesignSlug] = useState(
+    initialTemplate?.slug ?? templates[0].slug,
+  );
   const [streaming, setStreaming] = useState(false);
+  const [creating, setCreating] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const started = useRef(false);
 
-  useEffect(() => endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" }), [messages]);
+  const design = templates.find((t) => t.slug === designSlug) ?? templates[0];
+  const designImages = useImages([design.imageQuery]);
+
+  // 중괄호 필수: 최신 브라우저의 scrollIntoView는 Promise를 반환하므로 그대로 return하면 React 경고가 난다
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages]);
   useEffect(() => () => abortRef.current?.abort(), []);
 
-  const patchLast = (fn: (m: Msg) => Msg) => setMessages((ms) => ms.map((m, i) => (i === ms.length - 1 ? fn(m) : m)));
+  const patchLast = (fn: (m: Msg) => Msg) =>
+    setMessages((ms) => ms.map((m, i) => (i === ms.length - 1 ? fn(m) : m)));
 
-  async function send(text: string, history: Msg[] = messages) {
-    const user: Msg = { id: Date.now(), role: "user", content: text, withTemplate: history.length === 0 && !!template };
-    const assistant: Msg = { id: Date.now() + 1, role: "assistant", content: "" };
+  async function send(
+    text: string,
+    mode: Mode,
+    history: Msg[] = messages,
+    answers?: Msg["answers"],
+  ) {
+    const user: Msg = {
+      id: Date.now(),
+      role: "user",
+      content: text,
+      withTemplate: history.length === 0 && !!template,
+      answers,
+    };
     const next = [...history, user];
-    setMessages([...next, assistant]);
+    setMessages([
+      ...next,
+      { id: Date.now() + 1, role: "assistant", content: "", mode },
+    ]);
     setInput("");
     setStreaming(true);
 
     const ctrl = new AbortController();
     abortRef.current = ctrl;
-    try {
-      const res = await fetch("/api/agent", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          // 오류가 난 이전 응답은 대화 기록에서 제외
-          messages: next.filter((m) => !m.error && m.content).map(({ role, content }) => ({ role, content })),
-          format,
-          template: template?.slug,
-        }),
-        signal: ctrl.signal,
-      });
-      if (!res.ok || !res.body) {
-        const { error } = await res.json().catch(() => ({ error: `요청 실패 (${res.status})` }));
-        patchLast((m) => ({ ...m, error }));
-        return;
-      }
-      const mode = (res.headers.get("X-Agent-Mode") as Mode) ?? "outline";
-      patchLast((m) => ({ ...m, mode }));
-
-      const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
-      let buffer = "";
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        const { deltas, rest } = parseSSEChunk(buffer + value);
-        buffer = rest;
-        if (deltas.length) {
-          const r = deltas.map((d) => d.reasoning ?? "").join("");
-          const c = deltas.map((d) => d.content ?? "").join("");
-          patchLast((m) => ({ ...m, reasoning: (m.reasoning ?? "") + r, content: m.content + c }));
-        }
-      }
-      // 질문 단계인데 JSON을 못 만들었으면 개요처럼 원문을 보여준다
-      patchLast((m) => (m.mode === "questions" && !parseQuestions(m.content) ? { ...m, mode: "outline" } : m));
-    } catch (e) {
-      if ((e as Error).name !== "AbortError") patchLast((m) => ({ ...m, error: "응답을 받는 중 연결이 끊겼습니다." }));
-    } finally {
-      setStreaming(false);
-    }
+    const error = await streamAgent(
+      {
+        mode,
+        // 오류가 난 이전 응답은 대화 기록에서 제외
+        messages: next
+          .filter((m) => !m.error && m.content)
+          .map(({ role, content }) => ({ role, content })),
+        format,
+        template: template?.slug,
+      },
+      ({ reasoning, content }) =>
+        patchLast((m) => ({
+          ...m,
+          reasoning: (m.reasoning ?? "") + reasoning,
+          content: m.content + content,
+        })),
+      ctrl.signal,
+    );
+    patchLast((m) => {
+      if (error) return { ...m, error };
+      // 질문 단계인데 JSON을 못 만들었으면 일반 답변(개요 형식)으로 보여준다
+      return m.mode === "questions" && !parseQuestions(m.content)
+        ? { ...m, mode: "outline" }
+        : m;
+    });
+    setStreaming(false);
   }
 
   // 홈에서 ?q= 로 넘어오면 자동으로 시작 (StrictMode 이중 실행 방지)
   useEffect(() => {
     if (initialPrompt && !started.current) {
       started.current = true;
-      void send(initialPrompt, []);
+      void send(initialPrompt, "questions", []);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 최초 1회만 실행
   }, []);
 
-  const templateChip = template && (
-    <TemplateChip template={template} image={templateImage} onRemove={messages.length === 0 ? () => setTemplate(null) : undefined} />
+  // 현재 오른쪽 패널에 보여줄 것: 가장 최근 어시스턴트 응답 기준
+  const lastAssistantIndex = messages.findLastIndex(
+    (m) => m.role === "assistant" && !m.error,
   );
+  const lastAssistant = messages[lastAssistantIndex];
+  const pendingQuestions: QuestionSet | null =
+    lastAssistant?.mode === "questions" &&
+    lastAssistantIndex === messages.length - 1
+      ? parseQuestions(lastAssistant.content)
+      : null;
+  const outlineMsg = lastAssistant?.mode === "outline" ? lastAssistant : null;
+  const outline: Outline | null = outlineMsg
+    ? parseOutline(outlineMsg.content)
+    : null;
+  const outlineStreaming =
+    streaming && !!outlineMsg && lastAssistantIndex === messages.length - 1;
+  const panel: "form" | "plan" | null =
+    pendingQuestions && !streaming
+      ? "form"
+      : outlineMsg && (outline?.cards.length || outlineStreaming)
+        ? "plan"
+        : null;
 
-  // 1) 프롬프트 입력 화면
+  // 생성: 문서를 저장하고 편집기로 이동 → 편집기에서 EXAONE이 슬라이드를 만든다
+  function create() {
+    if (!outline?.cards.length) return;
+    setCreating(true);
+    const id = crypto.randomUUID();
+    saveDoc({
+      id,
+      title: outline.title || "제목 없는 문서",
+      templateSlug: design.slug,
+      outline,
+      slides: [],
+      status: "pending",
+    });
+    router.push(`/docs/${id}`);
+  }
+
+  const submitComposer = () => {
+    const text = input.trim();
+    // 설정 양식이 열려 있으면 직접 입력한 내용을 답변으로 보고 개요 작성으로 진행
+    send(text, messages.length === 0 ? "questions" : "outline");
+  };
+
+  // ── 1) 프롬프트 입력 화면 ──
   if (messages.length === 0) {
     return (
       <main className="relative flex h-screen flex-col items-center overflow-y-auto bg-[#fafbfd] px-4">
-        <Link href="/" aria-label="홈" className="absolute left-3 top-3 grid size-7 place-items-center rounded-md border border-[#e3e6ee] bg-white text-[#3b4260]">
+        <Link
+          href="/"
+          aria-label="홈"
+          className="absolute left-3 top-3 grid size-7 place-items-center rounded-md border border-[#e3e6ee] bg-white text-[#3b4260]"
+        >
           <Icon name="home" size={14} />
         </Link>
         <div className="flex w-full max-w-[588px] flex-col items-center pt-[22vh]">
           <HeroArt />
-          <h1 className="mt-6 text-[33px] font-bold tracking-tight text-[#1d2547]">여러분의 이야기를 들려주세요</h1>
+          <h1 className="mt-6 text-[33px] font-bold tracking-tight text-[#1d2547]">
+            여러분의 이야기를 들려주세요
+          </h1>
           <div className="mt-6 w-full">
             <Composer
               hero
               value={input}
               onChange={setInput}
-              onSubmit={() => send(input.trim())}
+              onSubmit={submitComposer}
               placeholder="이 보고서에서 가장 놀라운 5가지 발견을 뽑아 6장의 카드로 구성된 LinkedIn 캐러셀로 만들어 주세요. 첫 번째 카드에는 훅을, 마지막 카드에는 CTA를 넣어 주세요."
             >
-              {templateChip}
+              {template && (
+                <TemplateChip
+                  template={template}
+                  image={templateImage}
+                  onRemove={() => setTemplate(null)}
+                />
+              )}
             </Composer>
           </div>
         </div>
@@ -358,7 +268,9 @@ export function AgentChat({
               key={f.label}
               type="button"
               disabled={!f.value}
-              onClick={() => f.value && setFormat(format === f.value ? null : f.value)}
+              onClick={() =>
+                f.value && setFormat(format === f.value ? null : f.value)
+              }
               className={`${pill} h-8 disabled:cursor-default ${format && format === f.value ? "border-[#7c5cf0] bg-[#f1ecff] text-[#5b3fd6] hover:bg-[#f1ecff]" : ""}`}
             >
               <Icon name={f.icon} size={15} />
@@ -370,72 +282,313 @@ export function AgentChat({
     );
   }
 
-  // 2) 준비 중 / 3) 질문 제시 / 개요
-  return (
-    <main className="flex h-screen flex-col bg-[#fafbfd]">
-      <header className="flex h-11 shrink-0 items-center gap-2.5 px-3">
-        <Link href="/" aria-label="홈" className="grid size-7 place-items-center rounded-md border border-[#e3e6ee] bg-white text-[#3b4260]">
-          <Icon name="home" size={14} />
-        </Link>
-        <span className="text-[12.5px] font-semibold text-[#1d2547]">제목 없는 채팅</span>
-        <span className="ml-auto grid size-7 place-items-center rounded-full bg-[#55555f] text-[10px] font-semibold text-white">KW</span>
-      </header>
-
-      <div className="flex-1 overflow-y-auto px-4">
-        <div className="mx-auto flex max-w-[520px] flex-col gap-5 py-6">
-          {messages.map((m, i) => {
-            const isLast = i === messages.length - 1;
-            if (m.role === "user") {
-              return (
-                <div key={m.id} className="flex flex-col items-end gap-2">
-                  {m.withTemplate && template && <TemplateChip template={template} image={templateImage} />}
-                  <p className="max-w-[420px] whitespace-pre-wrap rounded-xl border border-[#d9e3f5] bg-[#eef3fb] px-3.5 py-2.5 text-[12.5px] leading-[20px] text-[#1d2547]">
-                    {m.content}
-                  </p>
-                </div>
-              );
+  // 채팅 메시지 목록 (가운데 모드 / 왼쪽 패널 모드 공용)
+  const chat = messages.map((m, i) => {
+    const isLast = i === messages.length - 1;
+    if (m.role === "user")
+      return (
+        <UserBubble
+          key={m.id}
+          m={m}
+          template={template}
+          templateImage={templateImage}
+        />
+      );
+    if (m.error) {
+      return (
+        <div
+          key={m.id}
+          className="flex items-center gap-3 rounded-xl border border-[#f3c6c6] bg-[#fff5f5] px-3.5 py-2.5 text-[12px] text-[#b42318]"
+        >
+          {m.error}
+          {isLast && (
+            <button
+              type="button"
+              onClick={() =>
+                send(
+                  messages[i - 1].content,
+                  m.mode ?? "outline",
+                  messages.slice(0, i - 1),
+                  messages[i - 1].answers,
+                )
+              }
+              className="ml-auto shrink-0 font-semibold underline"
+            >
+              다시 시도
+            </button>
+          )}
+        </div>
+      );
+    }
+    const busy = isLast && streaming;
+    if (m.mode === "questions") {
+      const qs = parseQuestions(m.content);
+      if (busy || !qs)
+        return (
+          <Preparing
+            key={m.id}
+            label={m.content ? "설정 양식 준비하는 중" : "준비하는 중"}
+            reasoning={m.reasoning}
+          />
+        );
+      return (
+        <div key={m.id} className="flex flex-col gap-2">
+          <StepLine icon="folder">설정 양식 열림</StepLine>
+          <p className="rounded-xl border border-[#e3e6ee] bg-white px-3.5 py-3 text-[12px] leading-[19px] text-[#1d2547]">
+            {qs.intro ? `${qs.intro} ` : ""}폼을 열었어요. 답을 주시면 그에 맞춰
+            아웃라인을 만들게요.
+          </p>
+        </div>
+      );
+    }
+    // 개요 단계
+    const o = parseOutline(m.content);
+    return (
+      <div key={m.id} className="flex flex-col gap-2">
+        <StepLine icon="checkCircle">
+          선택한 &quot;{design.name}&quot; 템플릿 준비됨
+        </StepLine>
+        {busy ? (
+          <Preparing
+            label={
+              o.cards.length
+                ? `개요 작성 중 · ${o.cards.length}장`
+                : "개요 작성 준비하는 중"
             }
-            if (m.error) {
-              return (
-                <div key={m.id} className="flex items-center gap-3 rounded-xl border border-[#f3c6c6] bg-[#fff5f5] px-3.5 py-2.5 text-[12.5px] text-[#b42318]">
-                  {m.error}
-                  {isLast && (
-                    <button
-                      type="button"
-                      onClick={() => send(messages[i - 1].content, messages.slice(0, i - 1))}
-                      className="ml-auto font-semibold underline"
-                    >
-                      다시 시도
-                    </button>
+            reasoning={m.reasoning}
+          />
+        ) : o.cards.length ? (
+          <>
+            <StepLine icon="checkCircle">플랜 문서 생성됨</StepLine>
+            <div className="rounded-xl border border-[#e3e6ee] bg-white px-3.5 py-3 text-[12px] leading-[19px] text-[#1d2547]">
+              <p>
+                {o.cards.length}장 아웃라인입니다. 오른쪽에서 확인해 보시고,
+                바꾸고 싶은 부분이 있으면 말씀해 주세요. 마음에 드시면 생성
+                버튼을 눌러 주세요.
+              </p>
+              <div className="mt-2.5 flex items-center gap-2.5 rounded-lg border border-[#e3e6ee] p-2.5">
+                <span className="grid size-7 shrink-0 place-items-center rounded-md bg-[#eef1fb] text-[#3b5bdb]">
+                  <Icon name="doc" size={14} />
+                </span>
+                <span className="min-w-0">
+                  <span className="block truncate text-[11.5px] font-semibold">
+                    {o.title || "개요"}
+                  </span>
+                  <span className="block text-[10.5px] text-[#8a91a8]">
+                    {o.cards.length}개의 슬라이드로 구성된 개요
+                  </span>
+                </span>
+              </div>
+            </div>
+            {isLast && (
+              <button
+                type="button"
+                onClick={create}
+                disabled={creating}
+                className={`${pill} h-8 self-end px-4 text-[12px]`}
+              >
+                생성
+              </button>
+            )}
+          </>
+        ) : (
+          // 모델이 개요 형식을 지키지 않은 일반 답변
+          <p className="whitespace-pre-wrap rounded-xl border border-[#e3e6ee] bg-white px-3.5 py-3 text-[12px] leading-[19px] text-[#1d2547]">
+            {m.content.trim() || "응답이 비어 있습니다."}
+          </p>
+        )}
+      </div>
+    );
+  });
+
+  const header = (
+    <header className="flex h-11 shrink-0 items-center gap-2.5 px-3">
+      <Link
+        href="/"
+        aria-label="홈"
+        className="grid size-7 place-items-center rounded-md border border-[#e3e6ee] bg-white text-[#3b4260]"
+      >
+        <Icon name="home" size={14} />
+      </Link>
+      <span className="truncate text-[12.5px] font-semibold text-[#1d2547]">
+        {outline?.title || "제목 없는 채팅"}
+      </span>
+    </header>
+  );
+
+  // ── 2) 준비 중 (가운데 채팅) ──
+  if (!panel) {
+    return (
+      <main className="flex h-screen flex-col bg-[#fafbfd]">
+        <div className="flex items-center pr-3">
+          {header}
+          <span className="ml-auto grid size-7 place-items-center rounded-full bg-[#55555f] text-[10px] font-semibold text-white">
+            KW
+          </span>
+        </div>
+        <div className="flex-1 overflow-y-auto px-4">
+          <div className="mx-auto flex max-w-[520px] flex-col gap-5 py-6">
+            {chat}
+            <div ref={endRef} />
+          </div>
+        </div>
+        <div className="shrink-0 px-4 pb-4">
+          <div className="mx-auto max-w-[520px]">
+            <Composer
+              value={input}
+              onChange={setInput}
+              onSubmit={submitComposer}
+              disabled={streaming}
+            />
+          </div>
+        </div>
+      </main>
+    );
+  }
+
+  // ── 3) 왼쪽 채팅 + 오른쪽 설정 양식 / 계획 검토 ──
+  return (
+    <main className="flex h-screen bg-[#fafbfd]">
+      <aside className="flex w-[300px] shrink-0 flex-col">
+        {header}
+        <div className="flex-1 overflow-y-auto px-3">
+          <div className="flex flex-col gap-4 py-3">
+            {chat}
+            <div ref={endRef} />
+          </div>
+        </div>
+        <div className="shrink-0 p-3">
+          <Composer
+            compact
+            value={input}
+            onChange={setInput}
+            onSubmit={submitComposer}
+            disabled={streaming}
+            placeholder="에이전트에게 메시지를 보내보세요"
+          />
+        </div>
+      </aside>
+
+      <section className="relative my-2 mr-2 flex min-w-0 flex-1 flex-col overflow-hidden rounded-xl border-2 border-[#b9c8f7] bg-white">
+        <div className="flex h-10 shrink-0 items-center border-b border-[#eef0f5] px-3">
+          <span className="flex h-7 items-center gap-2 rounded-md border border-[#e3e6ee] px-2.5 text-[12px] font-semibold text-[#1d2547]">
+            <Icon name={panel === "form" ? "list" : "doc"} size={13} />
+            {panel === "form" ? "설정" : "플랜"}
+          </span>
+        </div>
+
+        {panel === "form" && pendingQuestions && (
+          <div className="flex-1 overflow-y-auto px-6 py-8">
+            <div className="mx-auto max-w-[560px]">
+              <h2 className="text-[18px] font-bold text-[#1d2547]">
+                방향을 정해 볼까요?
+              </h2>
+              <p className="mb-5 mt-1 text-[12.5px] text-[#6b7290]">
+                답변에 맞춰 개요를 만들어 드릴게요. 모르는 항목은 비워 두셔도
+                됩니다.
+              </p>
+              <QuestionForm
+                set={pendingQuestions}
+                onSubmit={(text, answers) =>
+                  send(text, "outline", messages, answers)
+                }
+              />
+            </div>
+          </div>
+        )}
+
+        {panel === "plan" && (
+          <>
+            <div className="relative flex-1 overflow-y-auto px-6 pb-24 pt-6">
+              <div className="mx-auto flex max-w-[760px] gap-6">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center">
+                    <h2 className="text-[17px] font-bold text-[#1d2547]">
+                      계획 검토
+                    </h2>
+                  </div>
+                  <p className="mb-2 mt-4 text-[11.5px] font-semibold text-[#6b7290]">
+                    개요
+                  </p>
+                  {outline && (
+                    <OutlineCards
+                      outline={outline}
+                      streaming={outlineStreaming}
+                    />
                   )}
                 </div>
-              );
-            }
-            const questions = m.mode === "questions" ? parseQuestions(m.content) : null;
-            const busy = isLast && streaming;
-            return (
-              <div key={m.id}>
-                {questions && !busy ? (
-                  <QuestionCard set={questions} readOnly={!isLast || streaming} onSubmit={(t) => send(t)} />
-                ) : m.mode === "outline" && m.content.trim() ? (
-                  <OutlineView content={m.content} />
-                ) : busy ? (
-                  <Preparing label={m.mode === "questions" && m.content ? "질문을 정리하는 중" : "준비하는 중"} reasoning={m.reasoning} />
-                ) : (
-                  <p className="text-[12.5px] text-[#8a91a8]">응답이 비어 있습니다.</p>
-                )}
+                <div className="w-[190px] shrink-0 pt-[46px]">
+                  <p className="mb-2 text-[11.5px] font-semibold text-[#6b7290]">
+                    디자인 및 스타일
+                  </p>
+                  <div className="rounded-lg border border-[#e6e9f0] p-2.5">
+                    <p className="mb-1.5 text-[10.5px] text-[#8a91a8]">
+                      템플릿 제안
+                    </p>
+                    <div className="overflow-hidden rounded-md ring-1 ring-black/10">
+                      <SlideView
+                        slide={design.slides[0]}
+                        theme={design.theme}
+                        image={
+                          assignImages(
+                            design.slides,
+                            [designImages[design.imageQuery] ?? ""].filter(
+                              Boolean,
+                            ),
+                          )[0]
+                        }
+                        sizes="200px"
+                      />
+                    </div>
+                    <p className="mt-1 text-[11px] text-[#1d2547]">
+                      {design.name}
+                    </p>
+                    <select
+                      value={designSlug}
+                      onChange={(e) => setDesignSlug(e.target.value)}
+                      aria-label="템플릿 선택"
+                      className="mt-2 h-7 w-full rounded-full border border-[#e3e6ee] bg-white px-2.5 text-[11px] text-[#3b4260] outline-none"
+                    >
+                      {templates.map((t) => (
+                        <option key={t.slug} value={t.slug}>
+                          {t.name}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mb-1.5 mt-3 text-[10.5px] text-[#8a91a8]">
+                      이미지 출처
+                    </p>
+                    <span className="flex h-7 items-center gap-1.5 rounded-full border border-[#e3e6ee] px-2.5 text-[11px] text-[#3b4260]">
+                      <Icon name="imageSmall" size={12} />
+                      Pixabay 사진
+                    </span>
+                  </div>
+                </div>
               </div>
-            );
-          })}
-          <div ref={endRef} />
-        </div>
-      </div>
-
-      <div className="shrink-0 px-4 pb-4">
-        <div className="mx-auto max-w-[520px]">
-          <Composer value={input} onChange={setInput} onSubmit={() => send(input.trim())} disabled={streaming} />
-        </div>
-      </div>
+            </div>
+            {outlineStreaming && (
+              <div className="pointer-events-none absolute left-1/2 top-14 z-10 -translate-x-1/2">
+                <div className="flex items-center gap-2 rounded-full border-2 border-[#b9c8f7] bg-white px-3.5 py-1.5 shadow-[0_4px_16px_rgba(40,70,180,0.15)]">
+                  <Preparing label="개요 작성 중..." />
+                </div>
+              </div>
+            )}
+            <div className="pointer-events-none relative -mt-16 flex h-16 shrink-0 items-center justify-center bg-gradient-to-t from-white via-white/90 to-transparent">
+              <button
+                type="button"
+                onClick={create}
+                disabled={
+                  outlineStreaming || creating || !outline?.cards.length
+                }
+                className={`${gradientBtn} pointer-events-auto flex h-9 items-center gap-1.5 px-10 text-[13px]`}
+              >
+                <Icon name="sparkles" size={14} />
+                {creating ? "생성 준비 중..." : "생성"}
+              </button>
+            </div>
+          </>
+        )}
+      </section>
     </main>
   );
 }
